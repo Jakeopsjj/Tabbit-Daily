@@ -25,7 +25,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import requests
 
@@ -51,6 +51,16 @@ STATUS_PATH = (
 )
 SIGN_IN_PATH = "/api/commerce/activity/v1/sign-in"
 USAGE_PATH = "/api/commerce/quota/v1/usage"
+# 任务中心：新手探索任务 + 邀请奖励 + 奖励账单领取
+NEWBIE_ME_PATH = (
+    "/api/commerce/activity/v1/newbie-exploration/me"
+    "?view_mode=event_gate&include_completions=true&include_rewards=true"
+)
+INVITATION_ME_PATH = "/api/commerce/activity/v2/invitation/records/me"
+INVITATION_REWARDS_PATH = "/api/commerce/activity/v2/invitation/rewards?page=1&page_size=20"
+REWARD_BILL_CLAIM_PATH = "/api/commerce/reward/v1/bills/%s/claim"
+SIGN_IN_SCENES = ("daily_sign_in", "desktop_pet")
+LOGIN_MODE = "domestic"
 
 DEFAULT_CLIENT_VERSION = "1.17.16(10117016)"
 DEFAULT_CLIENT_ID = "2dd8eb4c1ed9c344d173"
@@ -511,10 +521,14 @@ def base_headers(account: Account, referer_path: str) -> Dict[str, str]:
     }
 
 
-def make_sign_in_body(usage_percentage: str, request_no: Optional[str] = None) -> Dict[str, Any]:
+def make_sign_in_body(
+    usage_percentage: str,
+    request_no: Optional[str] = None,
+    scene_codes: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
     return {
         "request_no": request_no or str(uuid.uuid4()),
-        "scene_codes": ["daily_sign_in"],
+        "scene_codes": list(scene_codes) if scene_codes else ["daily_sign_in"],
         "usage_percentage": usage_percentage,
     }
 
@@ -533,16 +547,124 @@ def format_usage_percentage(value: Any) -> str:
     return "%.2f%%" % max(0.0, min(100.0, number))
 
 
-def find_daily_entry(payload: Any) -> Mapping[str, Any]:
+def find_scene_entry(payload: Any, scene_code: str) -> Optional[Mapping[str, Any]]:
     if not isinstance(payload, dict):
-        raise ContractError("响应不是 JSON 对象")
+        return None
     results = payload.get("results")
     if not isinstance(results, list):
-        raise ContractError("响应缺少 results 数组")
+        return None
     for entry in results:
-        if isinstance(entry, dict) and entry.get("scene_code") == "daily_sign_in":
+        if isinstance(entry, dict) and entry.get("scene_code") == scene_code:
             return entry
-    raise ContractError("响应缺少 daily_sign_in 场景")
+    return None
+
+
+def find_daily_entry(payload: Any) -> Mapping[str, Any]:
+    entry = find_scene_entry(payload, "daily_sign_in")
+    if entry is None:
+        raise ContractError("响应缺少 daily_sign_in 场景")
+    return entry
+
+
+def interpret_scene_status(entry: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    if not isinstance(entry, Mapping):
+        return {"state": "missing", "activity_open": False, "signed_today": False}
+    activity_open = parse_bool(entry.get("activity_open"), True)
+    signed_today = parse_bool(entry.get("signed_today"), False)
+    if not activity_open:
+        state = "activity_closed"
+    elif signed_today:
+        state = "already_signed"
+    else:
+        state = "ready"
+    return {"state": state, "activity_open": activity_open, "signed_today": signed_today}
+
+
+def interpret_scene_sign_in(payload: Any, scene_code: str) -> Dict[str, Any]:
+    entry = find_scene_entry(payload, scene_code)
+    if entry is None:
+        return {
+            "outcome": "missing",
+            "ok": False,
+            "neutral": True,
+            "succeeded": False,
+            "reward": "",
+            "message": "响应缺少 %s 场景" % scene_code,
+        }
+    result = str(entry.get("sign_in_result") or "").strip()
+    reward = compact_text(str(entry.get("usage_reward_result") or ""), 120)
+    if reward.lower() == "skipped":
+        reward = ""
+    if result == "success":
+        return {"outcome": "success", "ok": True, "neutral": False, "succeeded": True, "reward": reward, "message": "签到成功"}
+    if result == "already_signed":
+        return {"outcome": "already_signed", "ok": True, "neutral": True, "succeeded": False, "reward": "", "message": "今日已签到"}
+    if not result:
+        return {"outcome": "unknown", "ok": False, "neutral": False, "succeeded": False, "reward": "", "message": "上游没有给出明确的签到结论"}
+    return {"outcome": "failed", "ok": False, "neutral": False, "succeeded": False, "reward": "", "message": "签到未成功: %s" % compact_text(result, 120)}
+
+
+def collect_claimable_bills(obj: Any, *, allow_id: bool = False, out: Optional[List[str]] = None) -> List[str]:
+    """递归找可领取的奖励账单 id（邀请奖励 / 新手探索 include_rewards）。"""
+    if out is None:
+        out = []
+    if isinstance(obj, dict):
+        bill_id = obj.get("bill_id") or obj.get("reward_bill_id")
+        if not bill_id and allow_id and ("claimable" in obj or "claimed" in obj):
+            if any(key in obj for key in ("reward_amount", "amount", "bill_type")):
+                bill_id = obj.get("id")
+        status = str(obj.get("status") or obj.get("claim_status") or obj.get("state") or "").lower()
+        claimed = obj.get("claimed")
+        claimable = obj.get("claimable")
+        if bill_id not in (None, "") and (
+            claimable is True
+            or (claimed is False and status in ("", "claimable", "available", "unclaimed", "pending"))
+        ):
+            value = str(bill_id)
+            if value not in out:
+                out.append(value)
+        for value in obj.values():
+            collect_claimable_bills(value, allow_id=allow_id, out=out)
+    elif isinstance(obj, list):
+        for value in obj:
+            collect_claimable_bills(value, allow_id=allow_id, out=out)
+    return out
+
+
+def summarize_task_center(newbie_payload: Any, invitation_payload: Any, rewards_payload: Any) -> Dict[str, Any]:
+    summary: Dict[str, Any] = {
+        "newbie": {"visible": None, "tasks": [], "claimable_bills": []},
+        "invitation": None,
+        "claimable_bills": [],
+    }
+    newbie_data = newbie_payload.get("data") if isinstance(newbie_payload, dict) and "data" in newbie_payload else newbie_payload
+    if isinstance(newbie_data, dict):
+        summary["newbie"]["visible"] = newbie_data.get("visible")
+        for task in newbie_data.get("tasks") or []:
+            if isinstance(task, dict):
+                summary["newbie"]["tasks"].append(
+                    {
+                        "task_code": task.get("task_code"),
+                        "status": task.get("status"),
+                        "completion_event_type": task.get("completion_event_type"),
+                        "title": task.get("title"),
+                    }
+                )
+        summary["newbie"]["claimable_bills"] = collect_claimable_bills(newbie_payload)
+        summary["claimable_bills"].extend(summary["newbie"]["claimable_bills"])
+    invitation_data = invitation_payload.get("data") if isinstance(invitation_payload, dict) and "data" in invitation_payload else invitation_payload
+    if isinstance(invitation_data, dict):
+        summary["invitation"] = {
+            "code": invitation_data.get("code") or invitation_data.get("invite_code"),
+            "successful_invites": invitation_data.get("successful_invites")
+            or invitation_data.get("successful_invite_count"),
+            "total_reward": invitation_data.get("total_reward"),
+        }
+    reward_bills = collect_claimable_bills(rewards_payload, allow_id=True)
+    for bill in reward_bills:
+        if bill not in summary["claimable_bills"]:
+            summary["claimable_bills"].append(bill)
+    return summary
 
 
 def interpret_status(payload: Any) -> Dict[str, Any]:
@@ -802,6 +924,114 @@ class TabbitClient:
         )
         return payload
 
+    def claim_scene(self, usage_percentage: str, scene_code: str) -> Dict[str, Any]:
+        body = make_sign_in_body(usage_percentage, scene_codes=[scene_code])
+        _, payload = self._request(
+            "POST", SIGN_IN_PATH, body=body, referer_path="/member/usage"
+        )
+        return payload
+
+    def query_newbie_exploration(self) -> Dict[str, Any]:
+        _, payload = self._request("GET", NEWBIE_ME_PATH, referer_path="/")
+        return payload
+
+    def query_invitation_me(self) -> Dict[str, Any]:
+        _, payload = self._request("GET", INVITATION_ME_PATH, referer_path="/")
+        return payload
+
+    def query_invitation_rewards(self) -> Dict[str, Any]:
+        _, payload = self._request("GET", INVITATION_REWARDS_PATH, referer_path="/")
+        return payload
+
+    def claim_reward_bill(self, bill_id: str) -> Dict[str, Any]:
+        _, payload = self._request(
+            "POST", REWARD_BILL_CLAIM_PATH % quote(str(bill_id)), referer_path="/"
+        )
+        return payload
+
+    def task_center(self, query_only: bool = False) -> Dict[str, Any]:
+        """新手探索任务 + 邀请奖励 + 奖励账单领取（best-effort）。"""
+        newbie_payload = None
+        invitation_payload = None
+        rewards_payload = None
+        errors: List[str] = []
+        for name, fn in (
+            ("newbie", self.query_newbie_exploration),
+            ("invitation", self.query_invitation_me),
+            ("rewards", self.query_invitation_rewards),
+        ):
+            try:
+                value = fn()
+                if name == "newbie":
+                    newbie_payload = value
+                elif name == "invitation":
+                    invitation_payload = value
+                else:
+                    rewards_payload = value
+            except TabbitError as error:
+                errors.append("%s: %s" % (name, str(error)))
+        summary = summarize_task_center(newbie_payload, invitation_payload, rewards_payload)
+        summary["errors"] = errors
+        summary["claimed_bills"] = []
+        if not query_only:
+            for bill_id in summary["claimable_bills"][:20]:
+                try:
+                    self.claim_reward_bill(bill_id)
+                    summary["claimed_bills"].append(bill_id)
+                except TabbitError as error:
+                    errors.append("bill %s: %s" % (bill_id, str(error)))
+        return summary
+
+
+def enrich_result(
+    client: Any,
+    base_result: Dict[str, Any],
+    status_payload: Any,
+    account: Account,
+    query_only: bool,
+) -> Dict[str, Any]:
+    """主签到之后的桌宠场景签到 + 任务中心（真实客户端才有这些方法）。"""
+    if hasattr(client, "claim_scene") and not query_only:
+        pet = find_scene_entry(status_payload, "desktop_pet")
+        pet_status = interpret_scene_status(pet)
+        if pet_status["state"] == "ready":
+            usage = base_result.get("usage_percentage") or "0.00%"
+            try:
+                pet_payload = client.claim_scene(usage, "desktop_pet")
+                pet_outcome = interpret_scene_sign_in(pet_payload, "desktop_pet")
+                base_result.setdefault("extra_scenes", {})["desktop_pet"] = pet_outcome
+                if pet_outcome.get("succeeded"):
+                    base_result["message"] = (
+                        str(base_result.get("message") or "") + "；桌宠签到成功"
+                    ).strip("；")
+                    if base_result.get("outcome") in ("already_signed", "activity_closed"):
+                        base_result.update(
+                            {"ok": True, "outcome": "success", "neutral": False, "succeeded": True}
+                        )
+            except TabbitError as error:
+                base_result.setdefault("extra_scenes", {})["desktop_pet"] = {
+                    "outcome": "failed",
+                    "message": sanitize_message(str(error), account),
+                }
+    if hasattr(client, "task_center"):
+        try:
+            summary = client.task_center(query_only=query_only)
+            base_result["task_center"] = summary
+            bits = []
+            if summary.get("claimed_bills"):
+                bits.append("任务中心领奖 %d 个" % len(summary["claimed_bills"]))
+            tasks = summary.get("newbie", {}).get("tasks") or []
+            if tasks:
+                done = sum(1 for task in tasks if str(task.get("status") or "") == "passed")
+                bits.append("新手任务 %d/%d" % (done, len(tasks)))
+            if bits:
+                base_result["message"] = (
+                    str(base_result.get("message") or "") + "；" + "；".join(bits)
+                ).strip("；")
+        except TabbitError as error:
+            base_result["task_center"] = {"errors": [sanitize_message(str(error), account)]}
+    return base_result
+
 
 def process_account(account: Account, query_only: bool = False) -> Dict[str, Any]:
     client = TabbitClient(account)
@@ -830,17 +1060,17 @@ def process_account(account: Account, query_only: bool = False) -> Dict[str, Any
                         % (base_result["name"], sanitize_message(str(error), account))
                     )
             base_result.update({"ok": True, "outcome": "query"})
-            return base_result
+            return enrich_result(client, base_result, status_payload, account, True)
         if status["state"] == "activity_closed":
             base_result.update(
                 {"ok": True, "outcome": "activity_closed", "neutral": True}
             )
-            return base_result
+            return enrich_result(client, base_result, status_payload, account, False)
         if status["state"] == "already_signed":
             base_result.update(
                 {"ok": True, "outcome": "already_signed", "neutral": True}
             )
-            return base_result
+            return enrich_result(client, base_result, status_payload, account, False)
         try:
             usage_percentage = client.query_usage_percentage()
         except TabbitError as error:
@@ -883,7 +1113,7 @@ def process_account(account: Account, query_only: bool = False) -> Dict[str, Any
         outcome["reward"] = sanitize_message(outcome["reward"], account)
         base_result.update(outcome)
         base_result["status"] = outcome["outcome"]
-        return base_result
+        return enrich_result(client, base_result, status_payload, account, False)
     except AuthError as error:
         base_result.update(
             {

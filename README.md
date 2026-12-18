@@ -269,6 +269,13 @@ claim 后回读 `signed_today=true` 才算成功；仅 POST 成功或 HTTP 200 �
 ---
 
 <a id="tests"></a>
+## 🎯 任务中心
+
+- 签到场景：`daily_sign_in` + `desktop_pet`（桌宠连续签到），各自状态/领取/回读。
+- 新手探索任务：`GET /api/commerce/activity/v1/newbie-exploration/me?view_mode=event_gate&include_completions=true&include_rewards=true` 回读任务状态。
+- 邀请任务：`GET /api/commerce/activity/v2/invitation/records/me` 与 `/rewards`；可领取奖励账单通过 `POST /api/commerce/reward/v1/bills/{id}/claim` 自动领取。
+- 不自动处理：需要真实客户端事件的新手任务上报（服务端会校验事件）、桌宠喂食/心情/捡破烂等互动（无公开参数契约）、邀请新用户。
+
 ## 🧪 测试
 
 ```powershell
