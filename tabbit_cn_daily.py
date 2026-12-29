@@ -37,7 +37,7 @@ except Exception:
     pass
 
 
-SCRIPT_VERSION = "1.0.1"
+SCRIPT_VERSION = "1.1.0"
 REALM = "cn"
 REALM_LABEL = "国内版"
 BASE_URL = "https://web.tabbit.com"
@@ -561,9 +561,13 @@ def find_scene_entry(payload: Any, scene_code: str) -> Optional[Mapping[str, Any
 
 def find_daily_entry(payload: Any) -> Mapping[str, Any]:
     entry = find_scene_entry(payload, "daily_sign_in")
-    if entry is None:
-        raise ContractError("响应缺少 daily_sign_in 场景")
-    return entry
+    if entry is not None:
+        return entry
+    # 容错：上游只回桌宠场景时用 desktop_pet 条目兜底，不因缺 daily_sign_in 直接失败
+    entry = find_scene_entry(payload, "desktop_pet")
+    if entry is not None:
+        return entry
+    raise ContractError("响应缺少 daily_sign_in 场景")
 
 
 def interpret_scene_status(entry: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
@@ -595,7 +599,7 @@ def interpret_scene_sign_in(payload: Any, scene_code: str) -> Dict[str, Any]:
     reward = compact_text(str(entry.get("usage_reward_result") or ""), 120)
     if reward.lower() == "skipped":
         reward = ""
-    if result == "success":
+    if result in ("success", "signed", "signed_in"):
         return {"outcome": "success", "ok": True, "neutral": False, "succeeded": True, "reward": reward, "message": "签到成功"}
     if result == "already_signed":
         return {"outcome": "already_signed", "ok": True, "neutral": True, "succeeded": False, "reward": "", "message": "今日已签到"}
@@ -695,7 +699,7 @@ def interpret_sign_in(payload: Any) -> Dict[str, Any]:
     reward = compact_text(str(entry.get("usage_reward_result") or ""), 120)
     if reward.lower() == "skipped":
         reward = ""
-    if result == "success":
+    if result in ("success", "signed", "signed_in"):
         return {
             "outcome": "success",
             "ok": True,

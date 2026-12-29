@@ -30,7 +30,7 @@ POST /api/commerce/activity/v1/sign-in
 
 O corpo do POST contém um novo `request_no`, `scene_codes=["daily_sign_in"]` e `usage_percentage`.
 
-Somente `sign_in_result=success` conta como sucesso. `already_signed`, `signed_today=true` e `activity_open=false` são conclusões neutras.
+`sign_in_result` igual a `success`, `signed` ou `signed_in` conta como sucesso. `already_signed`, `signed_today=true` e `activity_open=false` são conclusões neutras.
 
 ## Conta
 

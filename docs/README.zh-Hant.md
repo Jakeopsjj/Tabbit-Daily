@@ -30,7 +30,7 @@ POST /api/commerce/activity/v1/sign-in
 
 `POST` body 包含每次新生成的 `request_no`、`scene_codes=["daily_sign_in"]` 與 `usage_percentage`。
 
-只有 `sign_in_result=success` 計為領取成功。`already_signed`、`signed_today=true`、`activity_open=false` 均為中性完成，不會重複提交。
+`sign_in_result` 為 `success` / `signed` / `signed_in` 計為領取成功。`already_signed`、`signed_today=true`、`activity_open=false` 均為中性完成，不會重複提交。
 
 ## 帳號格式
 
