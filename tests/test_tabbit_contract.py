@@ -378,5 +378,26 @@ class ResponseSemanticsTests(unittest.TestCase):
         self.assertEqual([expected for _, expected in cases], states)
 
 
+class TabbitSignInCompatibilityTests(unittest.TestCase):
+    def test_sign_in_result_accepts_signed_and_signed_in(self):
+        for module in (CN, INTL):
+            for word in ("success", "signed", "signed_in"):
+                outcome = module.interpret_sign_in(sign_in_payload(result=word))
+                self.assertEqual("success", outcome["outcome"], word)
+                self.assertTrue(outcome["succeeded"], word)
+            self.assertEqual("already_signed", module.interpret_sign_in(sign_in_payload(result="already_signed"))["outcome"])
+
+    def test_status_falls_back_to_desktop_pet_when_daily_sign_in_missing(self):
+        payload = {
+            "results": [
+                {"scene_code": "desktop_pet", "activity_open": True, "signed_today": True},
+            ]
+        }
+        for module in (CN, INTL):
+            status = module.interpret_status(payload)
+            self.assertEqual("already_signed", status["state"])
+            self.assertTrue(status["signed_today"])
+
+
 if __name__ == "__main__":
     unittest.main()

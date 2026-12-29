@@ -30,7 +30,7 @@ POST /api/commerce/activity/v1/sign-in
 
 POST body에는 매번 새 `request_no`, `scene_codes=["daily_sign_in"]`, `usage_percentage`가 들어갑니다.
 
-`sign_in_result=success`만 성공입니다. `already_signed`, `signed_today=true`, `activity_open=false`는 중립 완료로 처리합니다.
+`sign_in_result`가 `success` / `signed` / `signed_in`이면 성공입니다. `already_signed`, `signed_today=true`, `activity_open=false`는 중립 완료로 처리합니다.
 
 ## 계정 형식
 

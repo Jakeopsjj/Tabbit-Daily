@@ -6,13 +6,13 @@
 
 **分别维护 Tabbit 国内版与国际版登录态，安静完成每日 daily_sign_in**
 
-> 当前版本：**v1.0.1**（2026-11-13） · 认证方式：Cookie / JWT
+> 当前版本：**v1.1.0**（2026-12-29） · 认证方式：Cookie / JWT
 
 **[简体中文](README.md)** · [English](docs/README.en.md) · [繁體中文](docs/README.zh-Hant.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [Português (BR)](docs/README.pt-BR.md)
 
 区域硬隔离 · 每日签到 · 状态回读 · 多账号 · 青龙 · Actions
 
-<img src="https://img.shields.io/badge/Version-v1.0.1-2ea44f?style=for-the-badge&logo=github" alt="Version v1.0.1" />
+<img src="https://img.shields.io/badge/Version-v1.1.0-2ea44f?style=for-the-badge&logo=github" alt="Version v1.1.0" />
 <img src="https://img.shields.io/github/stars/L0NE-6/Tabbit-Daily?style=for-the-badge&label=Stars&color=FFC75F&logo=github" alt="Stars" />
 <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.8+" />
 <img src="https://img.shields.io/badge/Qinglong-ready-4EAA25?style=for-the-badge" alt="Qinglong" />
@@ -48,7 +48,7 @@
 | **输出** | 活动状态、签到结论、额度奖励、脱敏后的账号摘要。 |
 | **部署** | 青龙面板、GitHub Actions、Windows/macOS/Linux 本地 Python。 |
 | **依赖** | Python 3.8+，仅需 `requests`。 |
-| **成功判据** | 仅 `sign_in_result=success` 记为领取成功；`already_signed` 是中性完成。 |
+| **成功判据** | `sign_in_result` 为 `success` / `signed` / `signed_in` 记为领取成功；`already_signed` 是中性完成。 |
 
 ---
 
@@ -256,13 +256,13 @@ claim 后回读 `signed_today=true` 才算成功；仅 POST 成功或 HTTP 200 �
 
 | 服务端状态 | 本地状态 | 说明 |
 | :--- | :--- | :--- |
-| `sign_in_result=success` 且回读 `signed_today=true` | 成功 | claim 后必须再次查询状态确认。 |
+| `sign_in_result` 为 `success` / `signed` / `signed_in` 且回读 `signed_today=true` | 成功 | claim 后必须再次查询状态确认。 |
 | `sign_in_result=already_signed` | 中性完成 | 今日已签，不重复领奖。 |
 | `signed_today=true` | 中性完成 | 查询阶段已经确认今日签过，不再 POST。 |
 | `activity_open=false` | 中性完成 | 活动未开启，不空打签到接口。 |
 | claim success 但状态未确认 | 待确认 | 保留奖励文案，不报告已到账。 |
 | 其他非空 `sign_in_result` | 失败 | 保留脱敏后的业务结论。 |
-| 缺少 `daily_sign_in` 结果 | 失败 | 不以 HTTP 200 代替业务成功。 |
+| 缺少 `daily_sign_in` 结果 | 兜底 | 有 `desktop_pet` 条目时用它兜底；两者都缺才失败。 |
 
 额度查询失败或缺少 `usage_percentage` 时，按已确认的服务端契约使用 `0.00%`，并记录警告。签到 POST 不做自动重试，`request_no` 每次重新生成，避免并发或超时后重复提交。
 
@@ -341,11 +341,11 @@ python -m unittest discover -s tests -v
 <a id="release"></a>
 ## 📦 版本与发布
 
-当前标签为 `v1.0.1`。发布时同步两个区域脚本、测试、README 与五语文档。
+当前标签为 `v1.1.0`。发布时同步两个区域脚本、测试、README 与五语文档。
 
 ### 📦 版本与发布
 
-- 当前发布版：`v1.0.1`（2026-11-12，签到后状态回读确认）。
+- 当前发布版：`v1.1.0`（2026-12-29，任务中心 + 桌宠场景 + 签到结果兼容）。
 
 ---
 

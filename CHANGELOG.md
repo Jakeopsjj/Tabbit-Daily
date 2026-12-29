@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## v1.1.0 - 2026-12-29
 
 - 新增 `desktop_pet` 签到场景（与 `daily_sign_in` 独立领取/回读）。
 - 新增任务中心：新手探索任务状态回读、邀请记录/奖励查询、奖励账单自动领取（`/api/commerce/reward/v1/bills/{id}/claim`）。
+- 签到成功词兼容 `success` / `signed` / `signed_in`；状态响应缺少 `daily_sign_in` 条目时用 `desktop_pet` 条目兜底，不再直接失败。
+- 国内版 / 国际版脚本同步升级到 `1.1.0`，新增对应离线测试。
 
 ## v1.0.1 - 2026-11-12
 

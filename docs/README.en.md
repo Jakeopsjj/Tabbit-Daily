@@ -30,7 +30,7 @@ POST /api/commerce/activity/v1/sign-in
 
 The POST body contains a new UUID `request_no`, `scene_codes=["daily_sign_in"]`, and the current `usage_percentage`.
 
-Only `sign_in_result=success` counts as a successful claim. `already_signed`, `signed_today=true`, and `activity_open=false` are neutral completion states.
+`sign_in_result` of `success`, `signed`, or `signed_in` counts as a successful claim. `already_signed`, `signed_today=true`, and `activity_open=false` are neutral completion states.
 
 ## Account Format
 
